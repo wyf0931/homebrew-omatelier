@@ -1,0 +1,53 @@
+name: Update Homebrew cask
+
+on:
+  repository_dispatch:
+    types: [release-published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Specific stable release tag (e.g. v0.6.0; default: latest stable)'
+        required: false
+        type: string
+  schedule:
+    - cron: '23 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-cask
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Update Casks/omatelier.rb
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          PAYLOAD_TAG: ${{ github.event.client_payload.tag }}
+        run: |
+          tag="${INPUT_TAG:-$PAYLOAD_TAG}"
+          if [ -n "$tag" ]; then
+            node scripts/update-homebrew-cask.mjs --tap-dir . --tag "$tag"
+          else
+            node scripts/update-homebrew-cask.mjs --tap-dir .
+          fi
+      - name: Commit and push
+        run: |
+          git add Casks/omatelier.rb
+          if git diff --cached --quiet; then
+            echo "Cask is already up to date."
+            exit 0
+          fi
+          version=$(sed -n 's/^  version "\(.*\)"$/\1/p' Casks/omatelier.rb | head -n 1)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(cask): update omatelier to ${version}"
+          git push
